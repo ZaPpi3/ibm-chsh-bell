@@ -1,0 +1,353 @@
+\documentclass[aps,prd,onecolumn,superscriptaddress,nofootinbib]{revtex4-2}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{physics}
+\usepackage{bm}
+
+\begin{document}
+
+\title{Bell Inequalities and a Hardware Noise Fingerprint on Real Superconducting Quantum Hardware}
+
+\author{Paul Jarvis}
+\affiliation{Independent Researcher, UK}
+\email{mrpaulwjarvis@gmail.com}
+\homepage{https://orcid.org/0009-0009-8933-857X}
+
+\begin{abstract}
+We prepare a two-qubit Bell state on a real, publicly accessible superconducting quantum processor and measure it at four combinations of local measurement angles chosen to maximize the CHSH correlator $S$. Any theory in which each qubit carries pre-determined, purely local properties; any local hidden-variable theory, deterministic or stochastic; is bounded to $|S|\le2$; quantum mechanics permits $|S|$ up to the Tsirelson bound $2\sqrt2\approx2.828$. Two initial exploratory hardware runs gave $S=2.8194$ and $S=2.6895$; a subsequent systematic batch of ten repeated runs on a single fixed device, with per-run raw data and calibration snapshots preserved, gives a mean $S=2.7269$ with standard deviation $0.0262$, and all ten individually exceed the classical bound. Beyond the four angles that maximize the CHSH violation, we sweep one qubit's measurement angle across a full period and show the entire correlator curve $E(0,b)$ matches the theoretical $\cos b$ prediction on real hardware (RMSE $0.029$ across 16 points). Going beyond bipartite entanglement entirely, we prepare a three-qubit GHZ state and measure the Mermin inequality, obtaining $|M|=3.632$ against a classical bound of $2$ and a quantum maximum of $4$; a subsequent batch of nine repeated runs on a fixed qubit triple gives mean $\bar M=3.7565\pm0.0071$ (SEM) with $100\%$ of runs violating the classical bound. We document two sign-convention pitfalls; one in the CHSH correlator, one in the Mermin operator; each caught by verification against ideal statevector simulation before touching hardware. Finally, we port a minimal probe-geometry backreaction model from a companion project onto real hardware and use its own reproducibility diagnostic as a noise probe: we compare a circuit with no explicit measurement against one with a genuine mid-circuit projective measurement, and ask whether real hardware noise alone already erodes the diagnostic's ability to tell them apart. Getting this right required catching and fixing two further bugs, both reported alongside their corrections rather than silently repaired. The first, a qubit-indexing error, meant an initial round of results was collected on the wrong physical qubit entirely; caught via a hard physical constraint ($g=0$ must give exactly zero entropy) rather than assumed correct from the start. The second, found only while designing a follow-up control experiment, was subtler: transpiling each tomography basis (and, in the control experiment, each branch) independently let Qiskit's layout pass assign \emph{different physical qubits} to circuits that should have shared one, silently invalidating the density-matrix reconstruction in every affected hardware run, including an initial, seemingly clean version of the control experiment below. With both bugs fixed and every circuit in a batch asserted to share an identical, pinned physical-qubit layout, the corrected result is smaller and less dramatic than either earlier version: the branch-to-branch entropy gap remains robust and fully retained (matching sign in every run, $111\%$ of ideal magnitude), but neither individual branch shows the large, clean deviation reported earlier, and we decompose how much of what remains is attributable to readout error alone using each result's calibration data ($87.7\%$ of the CHSH gap, $24.8\%$ of GHZ/Mermin's, but only a small and sign-inconsistent fraction of the noise fingerprint's, ruling out simple readout-driven decoherence as the explanation there). We then test, with a gate-count- and elapsed-time-matched control, the hypothesis that circuit depth explains the branches' differing noise response: it does not survive either; a control with no measurement but matching gate count and duration shows \emph{no} measurable excess entropy, reproduced across two independent hardware batches, while the shortest, simplest circuit of all (the unmeasured, single-block branch) unexpectedly shows the \emph{largest} deviation of any branch tested. We report this honestly as a real, reproduced, but only partially understood result, rather than retrofitting a cleaner story: measurement contributes something beyond gate count or elapsed time, but a complete mechanistic account remains open. Both hardware-fingerprint bugs, and the disciplined process that caught each one (a hard physical constraint for the first, an anomalous control result checked directly against submitted-job metadata for the second), are reported in full alongside the corrected numbers, since catching real bugs in exactly this kind of hardware-simulation work is, in our view, as informative as any single physics result in this note.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+
+The CHSH inequality~\cite{chsh1969} is the standard experimentally testable form of Bell's theorem~\cite{bell1964}: it gives a single number, $S$, computable from correlations between measurements on two spatially separated particles, that is bounded by $|S|\le2$ under any local hidden-variable theory, but which quantum mechanics predicts can reach $2\sqrt2$ for a maximally entangled pair measured at the optimal angles. A measured violation of $|S|>2$ is not merely evidence of correlation between the two particles; correlation alone is compatible with local hidden variables; it is a quantitative demonstration that no theory assigning each particle its own local, pre-existing properties can reproduce the observed statistics.
+
+This note reports measurements of $S$ on a real, cloud-accessible superconducting quantum processor, made available through IBM's Quantum Open Plan, followed by an extension to genuine tripartite nonlocality (a GHZ state and the Mermin inequality), and finally a result of a different character entirely: rather than testing a known inequality, we import the discrete probe-geometry backreaction model from a companion project in this same research thread~\cite{companion} and use its reproducibility diagnostic; built there to distinguish unitary from measurement-based dynamics in simulation; as a tool to characterize this real device's own noise. All of the results in this note grew out of the same underlying motivation, a conversation about determinism in quantum mechanics, but the final one is the first to directly connect the simulation work and the hardware work rather than merely sharing that motivation.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Bell-state preparation}
+
+Both experiments begin with the same two-qubit circuit: a Hadamard gate on qubit 0 followed by a CNOT from qubit 0 to qubit 1, preparing the Bell state
+\begin{equation}
+    \ket{\Phi^+} = \frac{1}{\sqrt2}\left(\ket{00}+\ket{11}\right).
+\end{equation}
+Circuits were transpiled to each backend's native gate set and connectivity using Qiskit's preset pass manager at optimization level 1, and submitted via the Qiskit Runtime Sampler primitive. For the two initial exploratory runs, the backend was not fixed in advance: each run auto-selected whichever real (non-simulator) device with at least two qubits currently had the shortest queue, via \texttt{service.least\_busy(operational=True, simulator=False, min\_num\_qubits=2)}. Both landed on \texttt{ibm\_marrakesh}, a 156-qubit device.
+
+\subsection{Repeated-run protocol}
+\label{sec:repeated}
+
+For the systematic ten-run batch, the backend was instead selected \emph{once} and reused for every repeat, rather than re-selecting least-busy each time: this isolates run-to-run variation to genuine shot noise and whatever calibration drift occurs on a single device between jobs, rather than confounding it with switching between differently calibrated chips mid-experiment. All ten runs used \texttt{ibm\_marrakesh}, the same physical qubit pair (0, 1), and the identical four transpiled circuits reused across all ten submissions (transpiled once, not once per run). For each run we logged, to a local file rather than only to the console, the per-angle raw counts, computed $E$ and $S$ values, job ID, timestamp, and a calibration snapshot (readout error and two-qubit gate error for the specific physical qubits used, read directly from the backend's reported properties at submission time), addressing the two most significant limitations of the two initial exploratory runs, which preserved only summary $S$ values.
+
+\subsection{Basic entanglement check}
+
+Before running CHSH, we measured $\ket{\Phi^+}$ directly in the computational basis (1024 shots). On an ideal device this yields only the outcomes $00$ and $11$, each with probability $1/2$; any weight on $01$ or $10$ is a direct signature of gate error and decoherence on real hardware.
+
+\subsection{CHSH measurement}
+
+The CHSH protocol measures the same entangled pair at four combinations of local measurement angles: qubit 0 (``Alice'') at $a_0=0$ or $a_1=\pi/2$, qubit 1 (``Bob'') at $b_0=\pi/4$ or $b_1=-\pi/4$; the standard choice that maximizes the quantum-mechanical violation for this state. Each angle combination is implemented as a $\hat{y}$-rotation of the corresponding qubit by $-\theta$ before measuring in the computational basis, equivalent to measuring in a basis rotated by $\theta$. All four circuits share the same state-preparation sub-circuit and were submitted together as a single batch (2048 shots each).
+
+For each angle pair $(\theta_a,\theta_b)$, the correlator is
+\begin{equation}
+    E(\theta_a,\theta_b) = \frac{N_{00}+N_{11}-N_{01}-N_{10}}{N_{00}+N_{11}+N_{01}+N_{10}},
+    \label{eq:chsh-corr}
+\end{equation}
+and the CHSH parameter combines all four,
+\begin{equation}
+    S = E(a_0,b_0) + E(a_0,b_1) + E(a_1,b_0) - E(a_1,b_1).
+    \label{eq:chsh}
+\end{equation}
+Local realism bounds $|S|\le2$; the quantum prediction for this state and these angles is $S=2\sqrt2\approx2.828$ (the Tsirelson bound), assuming ideal, noiseless measurement.
+
+\subsection{Angle sweep}
+\label{sec:sweep}
+
+The CHSH measurement above checks four specific angle combinations chosen to maximize the violation. As a stronger and more direct test of the underlying quantum-mechanical prediction, we also fix Alice's angle at $a=0$ and sweep Bob's angle $b$ across a full period, measuring the single-pair correlator $E(0,b)$ at each point (one circuit per point, same state preparation, $2048$ shots) rather than combining four points into one number. For this circuit convention (state preparation followed by a $\hat y$-rotation of $-b$ on qubit 1 before measuring in $Z$), ideal statevector simulation gives the closed form
+\begin{equation}
+    E(0,b) = \cos b
+    \label{eq:sweep-ideal}
+\end{equation}
+exactly, for the ideal Bell state $\ket{\Phi^+}$; verified numerically rather than assumed, the same way the sign convention of Section~\ref{sec:method} was verified. We measure this curve on real hardware at $16$ values of $b$ evenly spaced over $[0,2\pi)$, on a single fixed backend and qubit pair (the same fixed-backend protocol as Section~\ref{sec:repeated}), and compare directly against Eq.~\ref{eq:sweep-ideal}.
+
+\subsection{A sign-convention pitfall}
+
+Equation~\ref{eq:chsh} is one of several sign conventions that appear in the literature, and which one is correct depends on the specific angles chosen. An earlier implementation of this experiment used $S = E(a_0,b_0) - E(a_0,b_1) + E(a_1,b_0) + E(a_1,b_1)$ instead. We verified directly against ideal statevector simulation of $\ket{\Phi^+}$ at the angles above that this alternative combination evaluates to exactly $0$ for a perfect Bell state, not merely a suboptimal choice, but one that cancels the entire signal for this specific angle set. Because the failure mode is a numerically small, noisy-looking result rather than a crash, it is the kind of bug that could plausibly be misread as ``hardware noise destroyed the violation'' rather than diagnosed correctly. Equation~\ref{eq:chsh}, by contrast, verified against the same ideal simulation, evaluates to exactly $2\sqrt2$ for a perfect Bell state at these angles, and is the formula used to compute all $S$ values reported below. We record this explicitly because the correct sign combination is a property of the specific angle choice, not a universal formula; reusing this code with different angles requires re-deriving it.
+
+\subsection{Three-qubit GHZ state and the Mermin inequality}
+\label{sec:ghz}
+
+The CHSH tests above are all bipartite. As a genuinely different, not merely repeated, next step, we prepare a three-qubit Greenberger-Horne-Zeilinger (GHZ) state~\cite{ghz1990},
+\begin{equation}
+    \ket{\mathrm{GHZ}} = \frac{1}{\sqrt2}\left(\ket{000}+\ket{111}\right),
+\end{equation}
+via a Hadamard on qubit 0 followed by \texttt{CX(0,1)} and \texttt{CX(0,2)}, and test the Mermin inequality~\cite{mermin1990}, the natural three-body analogue of CHSH. Each qubit is measured in either the $X$ or $Y$ basis ($X$: Hadamard before measuring $Z$; $Y$: $S^\dagger$ then Hadamard before measuring $Z$), and the Mermin operator combines four such settings,
+\begin{equation}
+    M = E(XXX) - E(YYX) - E(YXY) - E(XYY),
+    \label{eq:mermin}
+\end{equation}
+with the correlator $E(\cdot)$ defined analogously to Eq.~\ref{eq:chsh-corr} but over three simultaneous outcomes, $E = \langle(-1)^{b_0+b_1+b_2}\rangle$. Any local hidden-variable theory bounds $|M|\le2$; we verified this bound directly by brute-force enumeration over all $2^6=64$ deterministic local assignments of the two settings ($X$, $Y$) on each of the three qubits, rather than only citing it. Quantum mechanics permits $|M|$ up to $4$ for a perfect GHZ state.
+
+\emph{A second sign-convention pitfall.} The combination most commonly quoted for the Mermin operator is $M' = E(XXY)+E(XYX)+E(YXX)-E(YYY)$. For the exact GHZ state produced by the circuit above, ideal statevector simulation gives $M'=0$ identically; the same failure mode as the CHSH pitfall in Section~\ref{sec:method}, and again caught before touching hardware rather than after. Direct computation of the operator's eigenstructure on $\ket{\mathrm{GHZ}}$ shows $XXX\ket{\mathrm{GHZ}}=+\ket{\mathrm{GHZ}}$ and $YYX\ket{\mathrm{GHZ}}=YXY\ket{\mathrm{GHZ}}=XYY\ket{\mathrm{GHZ}}=-\ket{\mathrm{GHZ}}$, while each single-$Y$ term (including $YYY$) maps $\ket{\mathrm{GHZ}}$ to an orthogonal state with zero overlap; Eq.~\ref{eq:mermin}, not $M'$, is the combination diagonal in this state's actual eigenbasis, verified to give exactly $4$ in the ideal case. As with the CHSH pitfall, this is a property of the specific state-preparation circuit's phase convention, not a universal formula.
+
+\section{Results}
+\label{sec:results}
+
+\textbf{Bell-state correlation check.} Direct measurement of $\ket{\Phi^+}$ in the computational basis gave $98.9\%$ of shots in the correlated outcomes ($00$ or $11$) and $1.1\%$ in the anticorrelated outcomes ($01$ or $10$), consistent with a high-fidelity Bell state subject to a small amount of real gate error and decoherence.
+
+\textbf{Initial exploratory runs.} Two independent hardware runs, each following the method above with the backend re-selected per run, gave
+\begin{align}
+    S_1 &= 2.8194 \qquad (99.7\% \text{ of the Tsirelson maximum}), \\
+    S_2 &= 2.6895 \qquad (95.1\% \text{ of the Tsirelson maximum}).
+\end{align}
+Both clearly exceed the classical bound $|S|\le2$ and are consistent with the quantum-mechanical prediction once realistic gate error and decoherence are accounted for; neither could be reproduced by any local hidden-variable theory.
+
+\textbf{Systematic ten-run batch.} Following the fixed-backend protocol of Section~\ref{sec:repeated}, ten repeated runs on \texttt{ibm\_marrakesh} gave
+\begin{equation}
+    S = 2.674,\ 2.698,\ 2.712,\ 2.720,\ 2.732,\ 2.736,\ 2.742,\ 2.745,\ 2.753,\ 2.757,
+\end{equation}
+(values sorted for readability; run order is preserved in the raw data file). This gives a mean $\bar S = 2.7269$ with sample standard deviation $\sigma_S=0.0262$, and \emph{all ten} individual runs exceed the classical bound $|S|=2$; a $100\%$ violation rate across the batch. Figure~\ref{fig:chsh-repeated} shows all ten values against the classical and Tsirelson bounds. Every run's calibration snapshot (readout error, two-qubit gate error for physical qubits 0 and 1) was identical across the entire ten-run batch, since IBM's reported calibration data updates on a slower cadence than the few minutes the whole batch took to run; the observed spread $\sigma_S=0.0262$ therefore reflects shot noise at an effectively fixed error rate over this batch, not detectable equipment drift within the session; we make no claim about drift over longer timescales, which this experiment was not designed to probe.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/chsh_repeated_runs.pdf}
+    \caption{Ten repeated CHSH runs on a single fixed backend (\texttt{ibm\_marrakesh}, physical qubits 0 and 1), same circuits reused for every run. All ten individually exceed the classical bound $|S|=2$ (red dashed line); mean $\bar S=2.7269$ (solid blue line, shaded band $\pm1$ sample standard deviation) sits below the ideal Tsirelson bound $2\sqrt2\approx2.828$ (green dashed line), consistent with realistic gate error and decoherence.}
+    \label{fig:chsh-repeated}
+\end{figure}
+
+The mean of the ten-run batch, $2.7269$, falls between the two initial exploratory values ($2.8194$ and $2.6895$) but does not itself contain either one within $\pm1\sigma_S$ of the batch. We attribute this to the two exploratory runs having been collected at different times, potentially under different calibration conditions or effective qubit pairs (the exploratory runs did not pin a specific physical qubit pair the way the systematic batch does), rather than to any inconsistency in the underlying protocol; this is exactly the kind of use for repeated, logged runs that the two initial single-shot values could not by themselves distinguish from ordinary variation.
+
+\textbf{Angle sweep.} Following the protocol of Section~\ref{sec:sweep}, the measured correlator $E(0,b)$ at 16 angles on \texttt{ibm\_marrakesh} tracks the ideal $\cos b$ curve closely across the entire period, with root-mean-square error $0.029$ between measured and ideal values; comparable in scale to the shot noise already characterized by the ten-run batch's $\sigma_S=0.0262$, rather than indicating any systematic departure from the theoretical prediction. Figure~\ref{fig:angle-sweep} shows all 16 measured points against the ideal curve. Unlike the four-angle CHSH value, which reduces the whole experiment to a single number checked against a single threshold, this sweep verifies the full functional form quantum mechanics predicts; extrema, zero crossings, and sign changes all appear exactly where the ideal curve places them, on real hardware.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/angle_sweep.pdf}
+    \caption{Correlator $E(0,b)$ measured on real hardware (\texttt{ibm\_marrakesh}, physical qubits 0 and 1) at 16 values of Bob's angle $b$ spanning a full period, Alice's angle fixed at $a=0$ (points), against the ideal prediction $E(0,b)=\cos b$ (dashed curve). RMSE $=0.029$.}
+    \label{fig:angle-sweep}
+\end{figure}
+
+\textbf{GHZ state and Mermin inequality.} Direct measurement of $\ket{\mathrm{GHZ}}$ in the computational basis gave $92.3\%$ of shots in the correlated outcomes ($000$ or $111$), somewhat lower than the two-qubit Bell state's $98.9\%$, consistent with the GHZ circuit's extra \texttt{CX} gate accumulating more real gate error. Following the protocol of Section~\ref{sec:ghz} on \texttt{ibm\_marrakesh} (physical qubits $14,13,15$), the four Mermin correlators were
+\begin{equation}
+    E(XXX)=+0.9189,\quad E(YYX)=-0.9326,\quad E(YXY)=-0.9229,\quad E(XYY)=-0.8574,
+\end{equation}
+giving
+\begin{equation}
+    M = 0.9189 - (-0.9326) - (-0.9229) - (-0.8574) = 3.6318.
+\end{equation}
+This clearly exceeds the classical bound $|M|\le2$; a $90.8\%$ approach to the ideal quantum maximum $|M|=4$; and could not be reproduced by any local hidden-variable assignment across the three qubits. Figure~\ref{fig:ghz-mermin} shows the measured value against both bounds. Unlike the CHSH results above, which involve only two parties, this is a genuine three-body nonlocality result: no pairwise correlation between any two of the three qubits, however strong, could by itself produce a Mermin violation, since the inequality is constructed precisely so that only genuinely tripartite correlations can exceed the classical bound.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.6\textwidth]{../figures/ghz_mermin_summary.pdf}
+    \caption{Measured Mermin parameter $|M|=3.632$ on real hardware (\texttt{ibm\_marrakesh}), against the classical local-hidden-variable bound ($|M|\le2$) and the ideal quantum maximum for a perfect GHZ state ($|M|=4$).}
+    \label{fig:ghz-mermin}
+\end{figure}
+
+\textbf{GHZ/Mermin repeated-run batch.} The single run above was, until now, the only result in this note without repeated-run statistics. Following the same fixed-backend, fixed-qubit-pair protocol as the CHSH batch (Section~\ref{sec:repeated}), nine repeated runs on \texttt{ibm\_marrakesh}, physical qubits $(54,53,55)$, gave
+\begin{equation}
+    M = 3.7764,\ 3.7578,\ 3.7471,\ 3.7637,\ 3.7607,\ 3.7197,\ 3.7910,\ 3.7334,\ 3.7588,
+\end{equation}
+a mean $\bar M = 3.7565$ with SEM $0.0071$ (sample standard deviation $0.0213$), and \emph{all nine} runs individually exceed the classical bound; a $100\%$ violation rate, and a substantially tighter cluster (mean/SEM $\approx530$) than the single exploratory run above. Figure~\ref{fig:ghz-mermin-repeated} shows all nine values against the classical and quantum bounds. This batch used a different physical qubit triple ($54,53,55$) than the original single run ($14,13,15$), since the backend was re-selected as least-busy at submission time rather than pinned to the same qubits as the earlier run; exactly the same situation as the CHSH result's two exploratory runs versus its ten-run batch (Section~\ref{sec:results}), and we treat it the same way: the batch mean is not pooled with the single run into one combined statistic, since they were not collected under an identical fixed setup, but both individually and clearly violate the classical bound, and the batch's tight spread ($\sigma_M=0.0213$ across nine runs on a fixed pair) gives a genuine sense of scale for ordinary run-to-run variation that the single exploratory value alone could not.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/ghz_mermin_repeated.pdf}
+    \caption{Nine repeated GHZ/Mermin runs on a single fixed backend and qubit triple (\texttt{ibm\_marrakesh}, physical qubits $54,53,55$). All nine individually exceed the classical bound $|M|=2$ (red dashed line); mean $\bar M=3.7565$ (solid blue line, shaded band $\pm1$ sample standard deviation) sits below the ideal quantum maximum $|M|=4$ (green dashed line).}
+    \label{fig:ghz-mermin-repeated}
+\end{figure}
+
+\section{A Hardware Noise Fingerprint via an External Reproducibility Diagnostic}
+\label{sec:fingerprint}
+
+The results above test known inequalities; this section asks a different kind of question, using a tool built for a different purpose. A companion project~\cite{companion} constructs a minimal discrete model; a probe on a lattice coupled to a two-level ``geometry'' qubit; and shows, in simulation, that continuous unitary evolution is bit-for-bit reproducible while evolution interrupted by projective measurement is not, with the measured qubit's reduced-state entropy as the diagnostic. Here we port that model directly onto real hardware and ask: does real device noise, acting during a circuit with \emph{no} explicit measurement, already push the reduced state toward the entropy that an explicit measurement would produce?
+
+This section also contains a third sign/convention-class pitfall, on top of the two documented in Sections~\ref{sec:method} and~\ref{sec:ghz}; a qubit-\emph{indexing} error rather than a sign error, caught only after an initial round of results had already been collected and analyzed. We report both the incorrect initial result and its correction, since the mistake and how it was found are informative in their own right.
+
+\subsection{Model and method}
+
+We use the same Hamiltonian form as the companion project, $H = D\otimes\mathbb{1}_2 + g\,P_{\mathrm{center}}\otimes\sigma_x$, shrunk from that project's $9$-site lattice to a $4$-site ring (so that the $2$-qubit site register plus $1$ geometry qubit fits exactly on $3$ qubits with no unused encoding states), with $g=2.0$ as in the companion project. The Hamiltonian's Pauli decomposition has only $6$ nonzero terms, so a single first-order Trotter step already matches the exact matrix-exponential evolution to $4$ decimal places (verified directly by comparison to exact diagonalization before any circuit was built); an unusually favourable case that keeps the resulting circuit shallow enough to be worth attempting on real hardware.
+
+Two branches, both starting from the probe localized on the ring's coupling site with the geometry qubit in $\ket0$: a \textbf{unitary branch} (evolve under $H$ for total time $T=1.2$, no measurement, then reconstruct the geometry qubit's reduced density matrix via three-basis ($Z,X,Y$) state tomography), and a \textbf{collapse branch} (evolve for $T=0.6$, perform a genuine mid-circuit projective measurement of the geometry qubit; IBM's native mid-circuit measurement \emph{is} the same physics as the companion project's projective collapse, not a simulated approximation of it; evolve the remaining $T=0.6$, then the same tomography). Both branches transpile to \texttt{ibm\_marrakesh}'s native gate set at $12$-$26$ two-qubit gates depending on branch and basis, and were submitted as a batch of six circuits ($2$ branches $\times$ $3$ tomography bases, $4096$ shots each).
+
+\subsection{A qubit-indexing pitfall}
+\label{sec:fingerprint-bug}
+
+The Hamiltonian above was built in NumPy using the index convention $\mathrm{index} = \mathrm{site}\times2+\mathrm{qubit}$ (site register slow-varying, geometry qubit fast-varying). Qiskit's own convention for mapping an operator matrix onto circuit qubits is the reverse: qubit $0$ is the fastest-varying (least-significant) component of the flat index. The matrix was handed directly to \texttt{SparsePauliOp.from\_operator()} and applied via \texttt{qc.append(evo, [0,1,2])} without reconciling these two conventions, and the resulting circuits measured and mid-circuit-collapsed circuit qubit $2$, believing it to be the geometry qubit. It was not.
+
+We collected a full initial round of results, on this incorrect qubit, before discovering the error, while designing an unrelated control experiment ($g=0$, fully decoupling the intended geometry qubit, which should force its reduced-state entropy to exactly zero at every step, a hard constraint with no room for approximation). Checking this constraint against each of the three physical qubits revealed that only circuit qubit $0$ actually satisfies it; qubits $1$ and $2$ both showed large nonzero entropy under $g=0$, which is only possible if they are not the qubit the coupling term is supposed to isolate. A direct hand-calculation of the reduced state, using the intended index convention explicitly rather than trusting Qiskit's operator-to-circuit mapping, independently confirmed that circuit qubit $0$, not qubit $2$, is the true geometry qubit. \textbf{The geometry qubit is circuit qubit $0$.}
+
+For completeness and honesty, the initial (incorrect-qubit) result was: ideal entropies $0.6067$ (unitary) and $0.7686$ (collapse); measured, across six independent hardware sessions, a statistically overwhelming ($\mathrm{mean/SEM}\approx12$-$21$), $100\%$ sign-consistent \emph{opposite-signed} deviation in the two branches (unitary pulled up, collapse pulled down), with the branch-to-branch gap collapsing to consistent-with-zero on hardware despite a large ideal gap. This looked like a striking finding. It was a striking finding; about a lattice site-register qubit that happened to be entangled with the rest of the system in its own right, not about the geometry qubit the companion project's diagnostic is built around. We do not present it as the paper's result; the corrected result below is.
+
+\subsection{A qubit-layout pitfall}
+\label{sec:fingerprint-layout-bug}
+
+A second, distinct bug affected every hardware run of this experiment (and of the mechanism control in Section~\ref{sec:mechanism}), discovered only after an initial draft of both sections had already been written. Each script transpiled its $X$/$Y$/$Z$ tomography circuits, and, for the mechanism control, each branch, \emph{independently} via separate calls to \texttt{generate\_preset\_pass\_manager(...).run(...)}. Qiskit's layout-selection pass is not guaranteed to choose the same physical qubits for circuits that differ only in trailing single-qubit basis-rotation gates or in branch structure, and inspecting the affected jobs' metadata after the fact confirmed it did not: in every hardware run behind the first-drafted version of this section, the geometry qubit's $Z$-basis measurement and its $X$/$Y$-basis measurements had been assigned \emph{different physical qubits}; so the reconstructed ``reduced density matrix,'' built by combining $\langle X\rangle$, $\langle Y\rangle$, $\langle Z\rangle$ from three separate circuits, was not a valid state of any single physical qubit. In the mechanism control, whole branches were sometimes not even measured on the same physical qubit as each other.
+
+This was first suspected because a follow-up four-branch control run (Section~\ref{sec:mechanism}) produced results wildly inconsistent with the pattern established over several prior hardware sessions, not merely noisier, but reversed in sign and magnitude across multiple branches at once. Direct inspection of the submitted jobs' transpiled-circuit metadata (\texttt{job.inputs['pubs'][i][0].layout}, obtainable from IBM Quantum after the fact for any submitted job) confirmed the cause.
+
+\textbf{The fix}: transpile one representative circuit per batch to let the layout pass choose a physical assignment, then re-transpile every circuit in the batch with that exact assignment pinned via \texttt{generate\_preset\_pass\_manager(..., initial\_layout=...)}, and assert, not merely hope, that every resulting circuit shares the identical physical-qubit layout before ever submitting to hardware. Every number in Section~\ref{sec:fingerprint-results} below and in Section~\ref{sec:mechanism} reflects this fix and a full hardware re-run; the layout-inconsistent data is preserved on disk, marked accordingly, but not used in any conclusion in this note.
+
+This is a fourth instance of the same genus of bug documented throughout this note: a convention or implementation detail invisible from any single run's output, caught only by checking against ground truth rather than by a result looking wrong on its face; except this time, unusually, an anomalous result \emph{was} the trigger that prompted the check, where in the other three cases a routine control experiment or hard-constraint check happened to catch it before any result was trusted. That this instance needed an unmissable, wild swing to be noticed at all is itself a caution: a smaller, still-real version of the same layout inconsistency could easily have hidden inside a result that merely looked like ordinary shot noise.
+
+\subsection{Corrected results}
+\label{sec:fingerprint-results}
+
+With the geometry qubit correctly identified as circuit qubit $0$ and the layout-pinning fix above applied, the ideal reference entropies (unchanged by the layout fix, since they depend only on the Hamiltonian and circuit logic, not on which physical qubit executes it) are
+\begin{equation}
+    S_{\mathrm{unitary}}^{\mathrm{ideal}} = 0.8920, \qquad S_{\mathrm{collapse}}^{\mathrm{ideal}} = 0.7548, \qquad (S_{\mathrm{collapse}}-S_{\mathrm{unitary}})^{\mathrm{ideal}} = -0.1372.
+\end{equation}
+
+A first hardware run on \texttt{ibm\_marrakesh} (physical qubits $15,19,14$, all three tomography bases confirmed on the identical layout) gave $S_{\mathrm{unitary}}^{\mathrm{measured}}=0.9325$ (deviation $+0.0405$), $S_{\mathrm{collapse}}^{\mathrm{measured}}=0.7625$ (deviation $+0.0077$). As with the CHSH exploratory runs (Section~\ref{sec:results}), a subsequent five-run batch was collected on a freshly re-selected, fixed physical-qubit layout ($14,15,19$; a different assignment from the single run above, since the backend was re-selected at each separate script invocation) and is reported separately rather than pooled with it:
+\begin{align}
+    S_{\mathrm{unitary}}^{\mathrm{measured}} - S_{\mathrm{unitary}}^{\mathrm{ideal}} &= +0.0074 \pm 0.0038 \quad (N=5,\ \mathrm{mean/SEM}\approx1.96), \\
+    S_{\mathrm{collapse}}^{\mathrm{measured}} - S_{\mathrm{collapse}}^{\mathrm{ideal}} &= -0.0081 \pm 0.0025 \quad (N=5,\ \mathrm{mean/SEM}\approx3.21).
+\end{align}
+Unlike the layout-inconsistent draft of this result, neither individual-branch deviation is dramatic: the unitary branch's is only marginally distinguishable from zero, and the collapse branch's, while more clearly nonzero, is \emph{negative}; entropy slightly \emph{below} ideal, which a simple decoherence or readout-error picture (which can only push entropy up, toward the maximally mixed state) does not predict on its own. The branch-to-branch gap, by contrast, is unambiguous:
+\begin{equation}
+    (S_{\mathrm{collapse}}-S_{\mathrm{unitary}})^{\mathrm{measured}} = -0.1527 \pm 0.0048 \quad (N=5,\ \mathrm{mean/SEM}\approx31.8),
+\end{equation}
+matching the ideal gap's sign in every run and, at $111\%$ of the ideal magnitude, showing no loss of discriminating power within this batch's precision; if anything a slight overshoot, though not clearly significant given the individual branches' own uncertainty. Figure~\ref{fig:noise-fingerprint-v2} shows all five runs.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/noise_fingerprint_v2.pdf}
+    \caption{Corrected, layout-pinned noise fingerprint (geometry qubit = circuit qubit $0$, physical qubits $14,15,19$): deviation from ideal entropy for both branches across a five-run fixed-qubit batch. Neither individual branch shows a large deviation; the collapse branch's is small and negative.}
+    \label{fig:noise-fingerprint-v2}
+\end{figure}
+
+\subsection{Interpretation}
+
+Once both bugs are fixed; the wrong qubit (Section~\ref{sec:fingerprint-bug}) and the inconsistent physical layout across tomography bases (Section~\ref{sec:fingerprint-layout-bug}); the picture is different again, and less clean than either previous version. The branch-to-branch \emph{gap} is robust and essentially fully retained (matching sign in every run, magnitude consistent with $100\%$ of ideal within this batch's precision), so the core claim; that this diagnostic, ported to real hardware, can still distinguish unitary from measurement-based dynamics; continues to hold, now on its most solid footing yet. But the individual-branch deviations that seemed so striking in both earlier versions (whether wrong-qubit or layout-inconsistent) shrink to a level that is, at best, marginally significant for the unitary branch and modest for the collapse branch; and the collapse branch's sign is negative, which neither of the simple stories told about earlier versions of this result (measurement adds noise; gate count adds noise) actually predicts.
+
+This two-branch comparison alone is not the most informative way to ask what is actually going on; Section~\ref{sec:mechanism}'s properly layout-pinned mechanism control is. We regard the reproducibility diagnostic's portability to hardware, and its gap's robustness, as the part of this result that is now on solid ground; the individual-branch story is not fully resolved until Section~\ref{sec:mechanism}'s interpretation below.
+
+\section{Error Budget: The Readout Contribution}
+\label{sec:errorbudget}
+
+The Limitations discussion below notes that none of this note's results had been decomposed into contributions from distinct error sources, even though the calibration data needed for a partial decomposition; readout error, logged for every CHSH and GHZ/Mermin run; was already being preserved. We close part of that gap here for the two inequality results, and construct an analogous check for the noise fingerprint despite its underlying scripts not having logged a calibration snapshot at run time (Section~\ref{sec:fingerprint-budget-gap} explains how this was recovered after the fact).
+
+\subsection{Method: attenuation from readout error alone}
+
+Symmetric readout bit-flip error with probability $r$ on a qubit whose ideal outcome is a $\pm1$ eigenvalue attenuates that qubit's contribution to any measured correlator by a factor $(1-2r)$, independent of the other error sources acting on the same qubit. For a $k$-qubit correlator built from independent per-qubit readout errors $r_1,\dots,r_k$, the ideal correlator value is attenuated by $\prod_i(1-2r_i)$. This is a lower bound on the total attenuation actually observed, since it isolates one specific, well-characterized error channel and ignores gate error, decoherence, and any correlated (non-independent) readout error; we use it only to ask how much of the gap between ideal and measured is accounted for by this one mechanism, not to construct a complete noise model.
+
+For the noise fingerprint's entropy diagnostic, which is a nonlinear function of a Bloch vector reconstructed from three-basis tomography rather than a single correlator, we instead attenuate the ideal Bloch vector magnitude $|\vec r|$ by the same factor $(1-2r)$ (one readout error, since only the geometry qubit is measured) and recompute the single-qubit entropy $S(|\vec r|) = -p_+\log_2 p_+ - p_-\log_2 p_-$, $p_\pm=(1\pm|\vec r|)/2$, from the attenuated magnitude.
+
+\subsection{CHSH}
+
+Using the logged calibration for the ten-run batch's physical qubit pair ($r_0=0.00659$, $r_1=0.00928$), the readout-only attenuation factor is $(1-2r_0)(1-2r_1)=0.9685$, predicting $S=2\sqrt2\times0.9685=2.7393$ if readout error were the only imperfection present. The batch mean $\bar S=2.7269$ falls $0.0125$ below this prediction and $0.1016$ below the ideal $2\sqrt2$. \textbf{Readout error alone accounts for $87.7\%$ of the total gap} between ideal and measured $S$; the remaining $12.3\%$ is attributable to gate error and decoherence, not decomposed further here.
+
+\subsection{GHZ / Mermin}
+
+Using the logged calibration for the GHZ run's three physical qubits ($r=0.00269,0.00317,0.00562$), the readout-only attenuation factor is $\prod_i(1-2r_i)=0.9772$, predicting $M=4\times0.9772=3.9089$. The measured $M=3.6318$ falls $0.2770$ below this prediction and $0.3682$ below the ideal $M=4$. \textbf{Readout error alone accounts for only $24.8\%$ of the total gap}; the remaining $75.2\%$ is gate error and decoherence. This is a substantially smaller readout share than CHSH's, consistent with the GHZ circuit's extra entangling gate (Section~\ref{sec:results}) exposing the state to proportionally more gate error and decoherence relative to its low per-qubit readout error.
+
+\subsection{Noise fingerprint}
+\label{sec:fingerprint-budget-gap}
+
+This subsection originally reconstructed a same-day calibration proxy for the noise-fingerprint scripts, which had not logged calibration at run time. The layout-pinning fix of Section~\ref{sec:fingerprint-layout-bug} added direct calibration logging alongside the physical-qubit fix, so the batch behind Section~\ref{sec:fingerprint-results}'s numbers now carries its own logged calibration: readout error $r=0.464\%$ for the geometry qubit (physical qubit $14$).
+
+Applying the Bloch-vector attenuation method above: the ideal unitary-branch entropy $S=0.8920$ corresponds to $|\vec r|=0.3820$; attenuating by $(1-2\times0.00464)=0.9907$ gives a predicted entropy of $0.8940$, a deviation of $+0.0020$ against the observed (only marginally significant) $+0.0074\pm0.0038$; readout error alone predicts about $28\%$ of it. For the collapse branch, readout error can only push entropy \emph{up} (toward the maximally mixed state), predicting a deviation of $+0.0048$; but the observed deviation is $-0.0081\pm0.0025$, the \emph{opposite sign}. Readout error cannot be the explanation for the collapse branch's measured shift at all.
+
+This is a substantively different conclusion from the layout-inconsistent draft of this analysis, which reported readout explaining $5$-$9\%$ of two large, unambiguous positive deviations. With the layout bug fixed, both branches' deviations are far smaller, and the collapse branch's is a sign readout error cannot produce, underscoring that whatever residual effect remains in these two branches individually is not well described as simple readout-driven decoherence. The direct mechanism control of Section~\ref{sec:mechanism} probes this far more informatively than a readout-only decomposition of two small, noisy numbers can.
+
+\section{A Mechanism Control: Gate Count, Elapsed Time, and Measurement}
+\label{sec:mechanism}
+
+Section~\ref{sec:fingerprint-results} left a question open in every version of this result: what drives the difference between the unitary and collapse branches' response to real hardware noise? The collapse branch's transpiled circuit has roughly double the unitary branch's two-qubit gate count ($24$-$26$ CZ gates versus $12$-$14$), since splitting the evolution into two \texttt{PauliEvolutionGate} calls around the mid-circuit measurement prevents the transpiler from optimizing across that boundary the way it can for one uninterrupted evolution block, an obvious candidate explanation, but an untested one. We test it directly with two further control branches. The properly layout-pinned answer (Section~\ref{sec:fingerprint-layout-bug}) turns out to be more complicated than either the gate-count hypothesis or its simplest alternative.
+
+\subsection{Design}
+
+We add a \textbf{split} branch: the same two half-time ($T=0.6$) evolution blocks as the collapse branch, applied back to back, but with \emph{no} mid-circuit measurement between them. Composing the same evolution operator with itself, $e^{-iH\times0.6}e^{-iH\times0.6}$, is mathematically identical to a single $e^{-iH\times1.2}$ block regardless of how it is split into circuit instructions, so the split branch's ideal entropy is \emph{exactly} the unitary branch's: verified in exact statevector simulation to $6$ decimal places ($0.891973$ for both, against an independent exact-diagonalization reference with no Trotter step at all). Transpiling confirmed the split branch's gate count matches the collapse branch's almost exactly ($24$-$26$ CZ, depth $88$-$95$), while its ideal target matches the unitary branch's exactly; a clean control for gate count specifically.
+
+Inspecting the collapse branch's actual transpiled circuit showed it contains no classically-conditioned instructions and no explicit reset; the measurement outcome is recorded but never used to control anything downstream. So we add a second, more targeted control, \textbf{delay}: the same two-block structure, but with an idle \texttt{Delay} of the real measurement's calibrated duration ($2.18\,\mu\mathrm{s}$ on this device) inserted on the geometry qubit in place of the measurement, and no measurement at all. Its ideal entropy is also exactly $0.8920$ (an ideal delay is the identity operation), and its gate count and depth match the collapse branch's closely too. Together, split and delay isolate ``more gates and more elapsed time, but no measurement'' from ``the same gates and elapsed time, plus an actual measurement.''
+
+We fixed the interpretation rule before looking at hardware data: if split and delay's measured deviations land close to collapse's, gate count/elapsed time is the dominant driver; if they land close to unitary's instead, gate count and elapsed time alone do not explain the gap, and the measurement operation itself is implicated.
+
+\subsection{Result}
+
+Two independent, internally layout-consistent batches, collected after the fix of Section~\ref{sec:fingerprint-layout-bug} (an earlier, layout-inconsistent version of this control seemed to show a clean result; split tracking unitary; that did not survive the fix; see Section~\ref{sec:fingerprint-layout-bug} for how that was caught).
+
+\textbf{Three-branch batch} (unitary, split, collapse; $N=5$, physical qubits $15,19,14$):
+\begin{align}
+    \text{unitary} &= +0.0364 \pm 0.0014 \quad (\mathrm{mean/SEM}\approx26), \\
+    \text{split} &= +0.0016 \pm 0.0044 \quad (\mathrm{mean/SEM}\approx0.4,\ \text{consistent with zero}), \\
+    \text{collapse} &= +0.0163 \pm 0.0032 \quad (\mathrm{mean/SEM}\approx5).
+\end{align}
+\textbf{Four-branch batch} (unitary, split, delay, collapse; $N=6$, same physical qubits $15,19,14$; an independent replication):
+\begin{align}
+    \text{unitary} &= +0.0359 \pm 0.0028, \qquad \text{split} = +0.0021 \pm 0.0031, \\
+    \text{delay} &= -0.0023 \pm 0.0056 \quad (\text{both split and delay consistent with zero}), \qquad \text{collapse} = +0.0186 \pm 0.0048.
+\end{align}
+Figures~\ref{fig:noise-fingerprint-control} and~\ref{fig:noise-fingerprint-delay-control} show both batches. Two findings reproduce across both independent batches: split and delay (both gate-count-matched to collapse, and delay additionally elapsed-time-matched) sit at a deviation indistinguishable from zero, while collapse sits significantly above them (split$-$collapse: $2.7\sigma$; delay$-$collapse: $4.7\sigma$). But \textbf{unitary, the shortest, simplest circuit of the four, with no measurement and the fewest two-qubit gates, shows the \emph{largest} deviation of any branch, larger than collapse's, in both batches} (split$-$unitary: $7.2\sigma$; delay$-$unitary: $6.5\sigma$).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.75\textwidth]{../figures/noise_fingerprint_control.pdf}
+    \caption{Three-branch mechanism control, fixed-qubit batch ($N=5$, physical qubits $15,19,14$). Split sits at a deviation indistinguishable from zero despite matching collapse's gate count; unitary, the shortest circuit, shows the largest deviation of the three.}
+    \label{fig:noise-fingerprint-control}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.8\textwidth]{../figures/noise_fingerprint_delay_control.pdf}
+    \caption{Four-branch mechanism control, an independent fixed-qubit batch on the same physical qubits as Figure~\ref{fig:noise-fingerprint-control}. Delay (elapsed-time-matched to collapse, no measurement) replicates split's near-zero deviation; the unitary branch's anomalously large deviation replicates too.}
+    \label{fig:noise-fingerprint-delay-control}
+\end{figure}
+
+\subsection{Interpretation}
+
+Part of the original question has a clear, reproduced answer: split and delay, both matched to collapse in gate count, and delay additionally matched in elapsed time, show no measurable excess entropy at all, while collapse does, by a margin that reproduces across two independent batches ($2.7$-$4.7\sigma$). Gate count and elapsed time alone do not explain collapse's excess; something about the measurement operation specifically contributes beyond what an equivalent-depth, equivalent-duration circuit without it shows. That part of the original hypothesis survives the layout-bug correction.
+
+What does not survive is the clean two-branch story that motivated this control. The unitary branch; the \emph{shortest} circuit, with the \emph{fewest} two-qubit gates, and no measurement; shows a larger deviation than collapse, and a much larger one than split or delay, both of which have roughly double its gate count. Neither ``more gates, more decoherence'' nor ``measurement is the only special operation'' predicts this: the first is directly contradicted by split and delay's near-zero deviation despite their greater depth; the second is directly contradicted by unitary's large deviation despite having no measurement at all.
+
+Our best current guess, offered as a hypothesis and explicitly not a confirmed finding, is that this is not really about gate \emph{count}: a single, uninterrupted $T=1.2$ Trotter block and two separate $T=0.6$ blocks are mathematically identical evolutions but synthesize to \emph{different specific single- and two-qubit gate angles}, not just different gate counts, and the unitary branch's particular angles may be more exposed to a coherent calibration error on these physical qubits than the split/delay/collapse branches' angles happen to be. We have not tested this directly, since doing so would require comparing several different Trotter step counts or synthesis choices for the same total evolution time, and we flag it explicitly as unconfirmed, in the same spirit as the gate-count hypothesis it replaces.
+
+We report this without retrofitting a cleaner story than the data supports: the result is real and reproduces across two independent hardware batches, but it is more complicated, and less fully understood, than either hypothesis we originally set out to test. What is solid: measurement contributes something beyond gate count or elapsed time (the split/delay-versus-collapse comparison), and whatever else is happening is not explained by either of those two variables alone (the unitary anomaly). What is not yet solid: a complete mechanistic account of why the shortest circuit shows the largest effect.
+
+\section{Discussion}
+
+The results themselves are not new physics; CHSH violations on superconducting hardware are routine and have been reported by many groups since noisy intermediate-scale quantum devices became cloud-accessible, and multi-qubit GHZ/Mermin demonstrations, while less ubiquitous than two-qubit CHSH, are likewise well established. Their value here is as a concrete, reproducible, low-barrier demonstration: obtaining clear violations of both local realism (bipartite) and its genuinely tripartite extension required no special access, only a free-tier cloud account and a handful of short scripts.
+
+The two sign-convention pitfalls documented in Sections~\ref{sec:method} and~\ref{sec:ghz} are, in a small way, the more broadly useful part of this note, and their recurrence is itself informative: both are exactly the kind of error that produces a plausible-looking wrong or null result rather than an obvious failure, and both were only caught by checking the formula against ideal statevector math rather than trusting the noisy hardware output alone. That the same category of mistake appeared independently in two different inequalities (CHSH and Mermin), each time traceable to an unstated assumption about which specific phase convention the state-preparation circuit produces, suggests this is a generic hazard of implementing textbook nonlocality inequalities rather than a one-off error; textbook sign conventions are typically stated for a canonical state phase that a specific circuit may or may not actually produce, and the only reliable fix is checking against ideal simulation for the exact circuit in use, every time.
+
+The ten-run batch illustrates the same lesson from a different angle: the two initial exploratory $S$ values, taken alone, could not distinguish ``these two runs differ because of ordinary shot noise'' from ``these two runs differ because something about the setup changed between them.'' A systematic, logged batch resolves that ambiguity directly; $\sigma_S=0.0262$ over ten runs on a fixed, unchanging setup gives an actual scale for what ``ordinary'' run-to-run variation looks like, against which the two exploratory values (and any future single run) can be judged, rather than treated as individually meaningful numbers.
+
+The angle sweep is, in our view, the strongest single piece of evidence for the inequality-violation results in this note, for a reason independent of statistics: a CHSH violation is a statement about one specific combination of four points, which a sufficiently contrived local model could in principle be tuned to approach without reproducing quantum mechanics' predictions elsewhere. A correlator curve that matches $\cos b$ continuously across sixteen independent angles, including all its zero crossings and extrema, is a qualitatively harder target to fake and a correspondingly more direct demonstration that the hardware is doing what the Bell-state formalism predicts, not merely clearing one numerical threshold.
+
+The hardware noise fingerprint of Section~\ref{sec:fingerprint} is, in our view, the most substantively interesting result in this note, precisely because it is not a demonstration that the hardware works as expected. Every other result here confirms a known prediction with a real device standing in for an idealized one; the noise fingerprint instead uses a real device to characterize something about itself that idealized theory does not by itself predict; how much of a diagnostic's discriminating power survives real gate error and decoherence, and, via the mechanism control of Section~\ref{sec:mechanism}, what specifically drives the residual effect. We think this points at a more general, reusable idea: any simulation project that builds its own diagnostic for distinguishing two kinds of dynamics has, for free, a candidate tool for characterizing real hardware noise, simply by asking whether that diagnostic can still tell the two kinds of dynamics apart once the simulation is replaced by an actual noisy device. The mechanism control's actual finding is messier than we expected going in: measurement contributes something beyond gate count or elapsed time (the part of the original hypothesis that survives), but the shortest, simplest branch shows the largest deviation of all four tested, which neither the gate-count hypothesis nor its simplest alternative predicts. We think reporting that honestly, rather than smoothing it into a tidier headline, is the right call for the same reason the two bugs below are reported in full: the value of a result like this is in what it actually shows, not in how cleanly it can be summarized.
+
+The two bugs documented in Sections~\ref{sec:fingerprint-bug} and~\ref{sec:fingerprint-layout-bug} are worth dwelling on alongside the two sign-convention pitfalls of Sections~\ref{sec:method} and~\ref{sec:ghz}, because together the four form an instructive progression through the same genus of error: all four are convention or implementation mismatches invisible from any single run's output (a plausible, non-crashing number came out every time), and all four were caught only by checking against a form of ground truth rather than by a result looking wrong on its face: ideal statevector math for the two sign conventions, a hard physical constraint ($g=0\Rightarrow$ exactly zero entropy) for the qubit-indexing bug, and direct inspection of submitted-job metadata for the layout bug. The qubit-indexing bug was arguably the most dangerous of the four in isolation, precisely because the incorrect-qubit result was not obviously wrong: it was internally consistent, statistically overwhelming across six repeated measurements, and told a coherent (if puzzling) physical story; nothing about running it more times would have caught the error, only an independent constraint did. The layout bug is a caution of a different kind: it was caught only because it happened to produce an unmissable, wildly inconsistent result on one particular follow-up experiment; a smaller, still-real instance of the identical mistake, in a context where it merely looked like ordinary noise, could easily have survived into a published conclusion. Four independent instances of ``the number looks fine, the process that produced it wasn't'' in one short project is, we think, a more useful takeaway for anyone doing similar work than any of the four individual bugs on its own.
+
+\section{Limitations}
+
+This is a small, self-contained set of results. The ten-run batch and the angle sweep together address the most significant limitations of the original two-run version of this note (no repeated-run statistics, no preserved raw data, only one fixed angle choice), and the GHZ/Mermin addition extends it beyond bipartite entanglement entirely, but several limitations remain:
+\begin{itemize}
+    \item The ten-run batch, the angle sweep, and the GHZ/Mermin run were each collected in single short sessions; none says anything about calibration drift over longer timescales (hours, days), since the backend's reported calibration snapshot did not change within any individual session.
+    \item Section~\ref{sec:errorbudget} decomposes the readout-error contribution to each result ($87.7\%$ of the CHSH gap, $24.8\%$ of the GHZ/Mermin gap; for the noise fingerprint, only a small fraction of the unitary branch's marginal deviation and the wrong sign entirely for the collapse branch's), but goes no further: state-preparation error, gate error, and decoherence remain lumped together as ``the rest'' in every case, since decomposing them individually would require either a dedicated randomized-benchmarking experiment or a full circuit-level noise simulation, neither of which this note attempts.
+    \item The two initial CHSH exploratory runs were not repeated under the fixed-backend, fixed-qubit-pair protocol used for the systematic batch, so the modest discrepancy noted in Section~\ref{sec:results} between their values and the batch mean cannot be fully attributed to any one cause.
+    \item The GHZ/Mermin repeated-run batch (Section~\ref{sec:results}) used a different physical qubit triple than the original single run, so the two are reported separately rather than pooled, the same situation, and the same handling, as the CHSH result's two exploratory runs versus its ten-run batch.
+    \item Only one backend was tested throughout; the angle sweep varied only Bob's angle with Alice's fixed at $a=0$, not the full two-dimensional $(a,b)$ surface; the GHZ state is the simplest member of its family (no $N>3$ GHZ states, no W states, no comparison of Mermin-type inequalities at other measurement-setting combinations).
+    \item The corrected hardware noise fingerprint of Section~\ref{sec:fingerprint-results} and the mechanism control of Section~\ref{sec:mechanism} were collected within a few hours of each other on the same day, across several hardware batches; none of the results in this note say anything about stability over longer timescales (weeks, or across a device recalibration).
+    \item Section~\ref{sec:mechanism}'s mechanism control is the most incompletely understood result in this note: it establishes that measurement contributes something beyond gate count or elapsed time, but does not establish \emph{what}, and it surfaces an unexplained anomaly (the shortest branch showing the largest deviation) that neither hypothesis tested predicts. Our candidate explanation for that anomaly; coherent, angle-specific gate-synthesis differences between a single long Trotter block and two short ones; is explicitly unconfirmed and untested. No control experiment isolating \emph{which part} of the measurement operation (projective readout, active reset, or classically-conditioned circuit structure; though the transpiled collapse circuit was confirmed to contain no classical conditioning) is responsible for measurement's specific contribution has been run. The Trotter approximation's accuracy was verified in noiseless simulation only, not independently cross-checked on hardware against a different (e.g.\ higher-order) Trotter scheme. Only one specific small lattice, coupling strength, and pair of evolution times was tested.
+    \item The qubit-indexing bug of Section~\ref{sec:fingerprint-bug} was caught by a hard-constraint check we happened to construct while designing an unrelated control experiment; the qubit-\emph{layout} bug of Section~\ref{sec:fingerprint-layout-bug} was caught only because it happened to produce an unmissable, wildly inconsistent result on one follow-up run. We do not have a systematic procedure for catching either class of bug in general, only the specific checks that worked here, and cannot rule out that a similar issue affects some other circuit in this note that has not produced an equally obvious symptom. In particular, the CHSH and GHZ/Mermin circuits were separately audited (not merely argued) for the qubit-\emph{indexing} bug class: their correlator formulas were confirmed numerically invariant under any relabeling of which physical qubit plays which role, and both circuits are built via direct named-qubit gates rather than a matrix-to-circuit mapping, making them structurally immune to that specific bug. By the same invariance argument they should also be insensitive to the qubit-\emph{layout} bug; inconsistent per-circuit physical assignment cannot corrupt a correlator that does not care which physical qubit is which; but this has not been independently re-verified by inspecting their job metadata the way it was for the noise fingerprint.
+\end{itemize}
+
+\section{Conclusion}
+
+Using a free-tier cloud account and short Qiskit scripts, we obtained clear, repeated violations of the CHSH form of Bell's inequality on real superconducting quantum hardware: two initial exploratory runs ($S=2.8194$ and $S=2.6895$), followed by a systematic batch of ten repeated runs on a fixed device and qubit pair with raw data preserved (mean $\bar S=2.7269$, standard deviation $0.0262$, $100\%$ of runs exceeding the classical bound of $2$, against a quantum maximum of $2\sqrt2\approx2.828$), alongside a basic Bell-state correlation check consistent with a high-fidelity entangled state. Going beyond the four angles that maximize the violation, a 16-point sweep of one qubit's measurement angle across a full period traces out the theoretically predicted correlator curve $E(0,b)=\cos b$ on real hardware to within RMSE $0.029$. Going beyond bipartite entanglement entirely, we prepared a three-qubit GHZ state and measured a violation of the Mermin inequality, $|M|=3.632$ against a classical bound of $2$ and quantum maximum of $4$, a genuinely tripartite nonlocality result, not a repeated two-qubit test, confirmed by a subsequent nine-run batch (mean $\bar M=3.7565\pm0.0071$, $100\%$ violation rate) that closed this note's one remaining single-run result. We document two independent sign-convention pitfalls, one in the CHSH correlator and one in the Mermin operator, each verified against ideal statevector simulation and each traceable to the same underlying hazard: textbook sign conventions assume a canonical state phase that a specific state-preparation circuit may not actually produce.
+
+Finally, we ported a minimal probe-geometry backreaction model from a companion simulation project onto this same hardware and used its own reproducibility diagnostic to characterize the device's noise, a process that surfaced two further bugs, both reported in full alongside their fixes rather than quietly repaired. The first: an initial round of results, repeated six times and statistically overwhelming, turned out to have been collected on the wrong qubit; a convention mismatch between how the Hamiltonian was indexed in NumPy and how Qiskit maps operator matrices onto circuit qubits, caught only via a hard physical constraint ($g=0$ must give exactly zero entropy) rather than by the result looking implausible. The second, found only while designing a follow-up control experiment: transpiling each tomography basis, and each control branch, independently let Qiskit's layout pass assign different physical qubits to circuits that needed to share one, invalidating the density-matrix reconstruction in every affected run; caught only because it happened to produce an unmissable, internally inconsistent result on one particular follow-up job, then confirmed directly against the submitted jobs' own transpiler metadata.
+
+With both bugs fixed and every circuit in a batch confirmed, by assertion, to share an identical physical-qubit layout, the corrected result is smaller and less clean than either earlier version. The branch-to-branch entropy gap remains robust, matching the ideal sign in every run and retaining, if anything slightly exceeding, its ideal magnitude, so the diagnostic's core ability to distinguish unitary from measurement-based dynamics on real hardware continues to hold, now on its most solid footing. But neither individual branch shows the large, clean excess entropy reported in either earlier draft; readout error, decomposed using each batch's own calibration data, explains only a small and in one branch sign-inconsistent fraction of what remains ($87.7\%$ of the CHSH gap and $24.8\%$ of GHZ/Mermin's, for comparison, are readout-explained; the noise fingerprint is not). A gate-count- and elapsed-time-matched control, reproduced across two independent hardware batches, shows that measurement contributes something beyond what an equivalent circuit without it produces, but also surfaces an anomaly neither original hypothesis predicts: the shortest, simplest branch of all four tested shows the \emph{largest} deviation from ideal. We report this as a real, reproduced, but incompletely understood result rather than forcing a cleaner narrative than the data supports. This is, in our assessment, still the most genuinely novel contribution of this note, not because the final answer is tidy, but because the method (repurposing a simulation project's own diagnostic as a hardware noise probe, then interrogating the result with targeted controls) is reusable, and because reporting an honest, partially-open result is more useful to anyone building on this work than a falsely resolved one.
+
+\begin{thebibliography}{9}
+\bibitem{bell1964} J.~S.~Bell, ``On the Einstein Podolsky Rosen paradox,'' Physics Physique Fizika \textbf{1}, 195 (1964).
+\bibitem{chsh1969} J.~F.~Clauser, M.~A.~Horne, A.~Shimony, and R.~A.~Holt, ``Proposed Experiment to Test Local Hidden-Variable Theories,'' Phys. Rev. Lett. \textbf{23}, 880 (1969).
+\bibitem{ghz1990} D.~M.~Greenberger, M.~A.~Horne, A.~Shimony, and A.~Zeilinger, ``Bell's theorem without inequalities,'' Am. J. Phys. \textbf{58}, 1131 (1990).
+\bibitem{mermin1990} N.~D.~Mermin, ``Extreme quantum entanglement in a superposition of macroscopically distinct states,'' Phys. Rev. Lett. \textbf{65}, 1838 (1990).
+\bibitem{companion} P.~Jarvis, ``Reproducibility, Measurement Timing, and Structural Bias in a Discrete Probe-Geometry Backreaction Model,'' companion note, this research thread (2026).
+\end{thebibliography}
+
+\end{document}
